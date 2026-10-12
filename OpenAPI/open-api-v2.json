@@ -1,0 +1,767 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "HR Leave Management API",
+    "version": "2.0.0",
+    "description": "REST API for HR leave management and employee records. Consumed by Amazon Quick Suite as an OpenAPI plugin. All operations require an OAuth 2.0 bearer token issued by Microsoft Entra ID. The caller is always identified from the signed-in user's token, never from a path or body parameter; use the employee_id alias 'me' to refer to the caller. Employees may read and act on their own records. HR users may also read every employee, edit employee records, adjust leave balances, and approve or reject leave. Nobody may decide their own leave request or adjust their own balance. Call whoAmI first when you need to know who the caller is or what they are allowed to do."
+  },
+  "servers": [
+    {
+      "url": "https://<api-id>.execute-api.<region>.amazonaws.com/<stage>",
+      "description": "HR Leave Management API on Amazon API Gateway"
+    }
+  ],
+  "security": [
+    {
+      "EntraID": ["api://<API_APP_CLIENT_ID>/leave_api_access"]
+    }
+  ],
+  "paths": {
+    "/me": {
+      "get": {
+        "operationId": "whoAmI",
+        "summary": "Get the signed-in caller's profile and permissions",
+        "description": "Return the employee record for the signed-in user, including their employee ID, name, department, email, whether they are HR, their leave balance, and a set of flags describing what their role allows them to do. Use this to resolve the caller's own employee ID and to check permissions before calling HR-only operations.",
+        "x-amzn-operation-type": "read",
+        "responses": {
+          "200": {
+            "description": "Caller profile and permissions retrieved",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Me" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/employees": {
+      "get": {
+        "operationId": "listEmployees",
+        "summary": "List all employees (HR only)",
+        "description": "HR only. Return every employee with name, department, email, HR flag, and leave balance, optionally filtered to one department. Non-HR callers receive a 403 error.",
+        "x-amzn-operation-type": "read",
+        "parameters": [
+          {
+            "name": "department",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive department name to filter by, for example Engineering. Omit to list all departments.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Employee list retrieved",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EmployeeList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/employees/{employee_id}": {
+      "get": {
+        "operationId": "getEmployeeInfo",
+        "summary": "Get an employee profile summary",
+        "description": "Return the employee's profile with name, department, email, HR flag, current leave balance, and counts of total and pending leave requests. Employees may view only their own profile (use 'me'); HR may view anyone.",
+        "x-amzn-operation-type": "read",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "in": "path",
+            "required": true,
+            "description": "Employee ID such as EMP001, or 'me' for the signed-in caller",
+            "schema": {
+              "type": "string",
+              "pattern": "^(me|EMP[0-9]{3,})$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Employee profile retrieved",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EmployeeSummary" }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateEmployee",
+        "summary": "Update an employee record (HR only)",
+        "description": "HR only. Update one permitted field on an employee record. Only 'department' and 'email' can be modified. Returns the old and new values and who made the change.",
+        "x-amzn-operation-type": "write",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "in": "path",
+            "required": true,
+            "description": "Employee ID such as EMP001 of the record to update",
+            "schema": {
+              "type": "string",
+              "pattern": "^(me|EMP[0-9]{3,})$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["field", "value"],
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "enum": ["department", "email"],
+                    "description": "Which employee field to update"
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "New value for the field"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Employee updated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EmployeeUpdateResult" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/employees/{employee_id}/leave-balance": {
+      "get": {
+        "operationId": "getLeaveBalance",
+        "summary": "Get an employee's leave balance",
+        "description": "Return the number of leave days the employee has remaining, the days tied up in pending requests, and the days that would remain if every pending request were approved. Employees may view only their own balance (use 'me'); HR may view anyone's.",
+        "x-amzn-operation-type": "read",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "in": "path",
+            "required": true,
+            "description": "Employee ID such as EMP001, or 'me' for the signed-in caller",
+            "schema": {
+              "type": "string",
+              "pattern": "^(me|EMP[0-9]{3,})$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave balance retrieved",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LeaveBalance" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/employees/{employee_id}/leave-adjustments": {
+      "post": {
+        "operationId": "adjustLeaveBalance",
+        "summary": "Adjust an employee's leave balance (HR only)",
+        "description": "HR only, and never for the caller's own balance. Add days to or remove days from an employee's leave balance, for example an annual grant or a correction. A positive delta adds days and a negative delta removes them. A reason is required and is recorded in the audit trail.",
+        "x-amzn-operation-type": "write",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "in": "path",
+            "required": true,
+            "description": "Employee ID such as EMP001 whose balance is adjusted. Must not be the caller.",
+            "schema": {
+              "type": "string",
+              "pattern": "^EMP[0-9]{3,}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["delta", "reason"],
+                "properties": {
+                  "delta": {
+                    "type": "integer",
+                    "description": "Non-zero whole number of days; positive adds days, negative removes days"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why the balance is being adjusted, for example 'Annual grant 2026'"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave balance adjusted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LeaveAdjustment" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/employees/{employee_id}/leave-requests": {
+      "post": {
+        "operationId": "createLeaveRequest",
+        "summary": "Create a leave request for the caller",
+        "description": "Submit a new leave request for the signed-in caller. Always pass 'me' as employee_id; the request is booked for the caller regardless of the ID in the path. Working days (Monday to Friday) in the date range are counted. The request is rejected if it overlaps one of the caller's pending or approved requests, or if vacation or personal leave exceeds the available balance. The request is created in status 'pending'; the balance is only deducted when HR approves it. Sick leave does not use the balance.",
+        "x-amzn-operation-type": "write",
+        "parameters": [
+          {
+            "name": "employee_id",
+            "in": "path",
+            "required": true,
+            "description": "Always 'me'. Leave is booked for the signed-in caller.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(me|EMP[0-9]{3,})$",
+              "default": "me"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["start_date", "end_date", "leave_type"],
+                "properties": {
+                  "start_date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "First day of leave in ISO-8601 date format"
+                  },
+                  "end_date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Last day of leave in ISO-8601 date format, on or after start_date"
+                  },
+                  "leave_type": {
+                    "type": "string",
+                    "enum": ["vacation", "sick", "personal"],
+                    "description": "Category of leave being requested"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Optional note for the approver"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Leave request created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LeaveRequestCreated" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/leave-requests": {
+      "get": {
+        "operationId": "listLeaveRequests",
+        "summary": "List leave requests",
+        "description": "Return leave requests sorted by start date. Employees see only their own requests; HR sees everyone's. For HR's approval queue, pass status 'pending'. Each request in the result states whether the caller may approve or reject it (can_decide) and whether the caller may cancel it (can_cancel). Use the request_id values with updateLeaveRequest.",
+        "x-amzn-operation-type": "read",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Filter by request status. Use 'all' or omit to return every status.",
+            "schema": {
+              "type": "string",
+              "enum": ["pending", "approved", "rejected", "cancelled", "all"]
+            }
+          },
+          {
+            "name": "employee_id",
+            "in": "query",
+            "required": false,
+            "description": "Filter to one employee, such as EMP001 or 'me'. Non-HR callers may only pass their own ID or 'me'.",
+            "schema": {
+              "type": "string",
+              "pattern": "^(me|EMP[0-9]{3,})$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave requests retrieved",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LeaveRequestList" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/leave-requests/{request_id}": {
+      "patch": {
+        "operationId": "updateLeaveRequest",
+        "summary": "Approve, reject, or cancel a leave request",
+        "description": "Move a leave request through its lifecycle. 'approved' or 'rejected': HR only, pending requests only, and never the caller's own request; approval deducts the working days from the balance after re-checking it. 'cancelled': the requester or HR may cancel a pending or approved request; cancelling an approved request refunds the days. Rejected and cancelled requests are final. Get request IDs from listLeaveRequests.",
+        "x-amzn-operation-type": "write",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Leave request ID such as LR001",
+            "schema": {
+              "type": "string",
+              "pattern": "^LR[0-9]{3,}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["approved", "rejected", "cancelled"],
+                    "description": "New status for the request"
+                  },
+                  "comment": {
+                    "type": "string",
+                    "description": "Optional comment recorded with the decision, for example the reason for a rejection"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave request updated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LeaveRequestUpdateResult" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "EntraID": {
+        "type": "oauth2",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/authorize",
+            "tokenUrl": "https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token",
+            "scopes": {
+              "api://<API_APP_CLIENT_ID>/leave_api_access": "Access the HR Leave Management API as the signed-in user"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Me": {
+        "type": "object",
+        "description": "The signed-in caller's employee record and role permissions",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Caller's employee identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Caller's full name"
+          },
+          "department": {
+            "type": "string",
+            "description": "Caller's department"
+          },
+          "email": {
+            "type": "string",
+            "description": "Caller's work email"
+          },
+          "is_hr": {
+            "type": "boolean",
+            "description": "Whether the caller has the HR role"
+          },
+          "leave_balance": {
+            "type": "integer",
+            "description": "Days of leave the caller has remaining"
+          },
+          "signed_in_as": {
+            "type": "string",
+            "description": "Identity from the caller's token, such as their UPN"
+          },
+          "can": {
+            "type": "object",
+            "description": "Actions the caller's role allows",
+            "properties": {
+              "view_own_record": {
+                "type": "boolean",
+                "description": "May view their own profile and balance"
+              },
+              "request_leave": {
+                "type": "boolean",
+                "description": "May submit leave requests"
+              },
+              "cancel_own_leave": {
+                "type": "boolean",
+                "description": "May cancel their own leave requests"
+              },
+              "view_all_employees": {
+                "type": "boolean",
+                "description": "May list and view every employee"
+              },
+              "approve_or_reject_leave": {
+                "type": "boolean",
+                "description": "May approve or reject other employees' leave"
+              },
+              "edit_employee_records": {
+                "type": "boolean",
+                "description": "May update employee department and email"
+              },
+              "adjust_leave_balances": {
+                "type": "boolean",
+                "description": "May adjust other employees' leave balances"
+              }
+            }
+          }
+        }
+      },
+      "EmployeeList": {
+        "type": "object",
+        "description": "Employees matching the filter. The response also contains an 'employees' field listing each employee with employee_id, name, department, email, is_hr, and leave_balance.",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "description": "Number of employees returned"
+          }
+        }
+      },
+      "EmployeeSummary": {
+        "type": "object",
+        "description": "Flat profile of an employee including counts of related records",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Employee full name"
+          },
+          "department": {
+            "type": "string",
+            "description": "Employee department"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "is_hr": {
+            "type": "boolean",
+            "description": "Whether the employee has the HR role"
+          },
+          "leave_balance": {
+            "type": "integer",
+            "description": "Days of leave remaining"
+          },
+          "leave_request_count": {
+            "type": "integer",
+            "description": "Total leave requests on file for this employee"
+          },
+          "pending_leave_request_count": {
+            "type": "integer",
+            "description": "Leave requests awaiting an HR decision"
+          },
+          "is_self": {
+            "type": "boolean",
+            "description": "Whether this record belongs to the caller"
+          },
+          "viewed_by": {
+            "type": "string",
+            "description": "Employee ID of the caller who viewed the record"
+          }
+        }
+      },
+      "EmployeeUpdateResult": {
+        "type": "object",
+        "description": "Result of an employee record update",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee that was updated"
+          },
+          "field": {
+            "type": "string",
+            "description": "Field that was updated"
+          },
+          "old_value": {
+            "type": "string",
+            "nullable": true,
+            "description": "Previous value of the field, or null if it was unset"
+          },
+          "new_value": {
+            "type": "string",
+            "description": "New value of the field"
+          },
+          "updated_by": {
+            "type": "string",
+            "description": "Employee ID of the HR user who made the change"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change was made"
+          }
+        }
+      },
+      "LeaveBalance": {
+        "type": "object",
+        "description": "Employee's current leave balance",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Employee full name"
+          },
+          "department": {
+            "type": "string",
+            "description": "Employee department"
+          },
+          "leave_balance": {
+            "type": "integer",
+            "description": "Days of leave remaining"
+          },
+          "pending_days": {
+            "type": "integer",
+            "description": "Days requested in pending leave requests that use the balance"
+          },
+          "available_after_pending": {
+            "type": "integer",
+            "description": "Days that would remain if every pending request were approved"
+          }
+        }
+      },
+      "LeaveAdjustment": {
+        "type": "object",
+        "description": "Audit record of a leave balance adjustment",
+        "properties": {
+          "adjustment_id": {
+            "type": "string",
+            "description": "Auto-generated adjustment identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee whose balance was adjusted"
+          },
+          "employee_name": {
+            "type": "string",
+            "description": "Name of the employee whose balance was adjusted"
+          },
+          "delta": {
+            "type": "integer",
+            "description": "Days added (positive) or removed (negative)"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Reason given for the adjustment"
+          },
+          "old_balance": {
+            "type": "integer",
+            "description": "Balance before the adjustment"
+          },
+          "new_balance": {
+            "type": "integer",
+            "description": "Balance after the adjustment"
+          },
+          "adjusted_by": {
+            "type": "string",
+            "description": "Employee ID of the HR user who made the adjustment"
+          },
+          "adjusted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the adjustment was made"
+          }
+        }
+      },
+      "LeaveRequestCreated": {
+        "type": "object",
+        "description": "A newly submitted leave request",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Auto-generated leave request identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee who owns this request"
+          },
+          "employee_name": {
+            "type": "string",
+            "description": "Name of the employee who owns this request"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of leave"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of leave"
+          },
+          "leave_type": {
+            "type": "string",
+            "description": "Category of leave"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Working days (Monday to Friday) in the date range"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Note supplied with the request"
+          },
+          "status": {
+            "type": "string",
+            "description": "Current status of the request; 'pending' for a new request"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the request was created"
+          },
+          "deducts_from_balance": {
+            "type": "boolean",
+            "description": "Whether approval will deduct days from the balance; false for sick leave"
+          },
+          "balance_if_approved": {
+            "type": "integer",
+            "description": "Balance that will remain if this request is approved"
+          }
+        }
+      },
+      "LeaveRequestList": {
+        "type": "object",
+        "description": "Leave requests matching the filters. The response also contains a 'leave_requests' field listing each request with request_id, employee_id, employee_name, start_date, end_date, leave_type, days, note, status, created_at, decided_by, decided_at, decision_comment, can_decide (caller may approve or reject it), and can_cancel (caller may cancel it).",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "Whose requests are included, for example 'all employees (HR)' or an employee ID"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Number of leave requests returned"
+          }
+        }
+      },
+      "LeaveRequestUpdateResult": {
+        "type": "object",
+        "description": "A leave request after an approve, reject, or cancel action",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Leave request identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee who owns this request"
+          },
+          "employee_name": {
+            "type": "string",
+            "description": "Name of the employee who owns this request"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of leave"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of leave"
+          },
+          "leave_type": {
+            "type": "string",
+            "description": "Category of leave"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Working days (Monday to Friday) in the date range"
+          },
+          "status": {
+            "type": "string",
+            "description": "New status of the request"
+          },
+          "decided_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "Employee ID of the user who approved, rejected, or cancelled the request"
+          },
+          "decided_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the decision was made"
+          },
+          "decision_comment": {
+            "type": "string",
+            "nullable": true,
+            "description": "Comment recorded with the decision"
+          },
+          "balance_change": {
+            "type": "integer",
+            "description": "Days added to (positive) or removed from (negative) the balance by this action"
+          },
+          "balance_after": {
+            "type": "integer",
+            "description": "Employee's leave balance after this action"
+          }
+        }
+      }
+    }
+  }
+}
